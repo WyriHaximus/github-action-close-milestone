@@ -2,6 +2,22 @@
 
 Github Action that closes a milestone.
 
+The action runs from a prebuilt image on `ghcr.io` for `linux/amd64` and `linux/arm64`, so it works on both x86 and
+ARM runners without building an image at the start of every job.
+
+## Usage
+
+The job needs `issues: write`:
+
+```yaml
+- name: Close milestone
+  uses: WyriHaximus/github-action-close-milestone@v1
+  with:
+    number: 42
+  env:
+    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
 ## Options
 
 This action supports the following options.
@@ -14,9 +30,19 @@ The number of the milestone we want to close.
 * *Type*: `integer`
 * *Example*: `123`
 
+### failOnError
+
+Fail the step when the GitHub API returns an error, for example for an unknown milestone, repository or a bad token.
+By default the step logs a warning and passes.
+
+* *Required*: `No`
+* *Type*: `boolean`
+* *Default*: `false`
+* *Example*: `true`
+
 ## License ##
 
-Copyright 2019 [Cees-Jan Kiewiet](http://wyrihaximus.net/)
+Copyright 2027 [Cees-Jan Kiewiet](http://wyrihaximus.net/)
 
 Permission is hereby granted, free of charge, to any person
 obtaining a copy of this software and associated documentation

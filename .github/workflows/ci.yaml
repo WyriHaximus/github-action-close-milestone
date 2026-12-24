@@ -1,0 +1,231 @@
+name: Continuous Integration
+on:
+  push:
+    branches:
+      - 'master'
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  lint-dockerfile:
+    name: Lint Dockerfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Lint Dockerfile
+        uses: docker://hadolint/hadolint:latest-debian
+        with:
+          entrypoint: hadolint
+          args: Dockerfile
+  lint-entrypoint:
+    name: Lint entrypoint.sh
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: ShellCheck entrypoint.sh
+        uses: docker://koalaman/shellcheck:stable
+        with:
+          args: entrypoint.sh
+  build-docker-image:
+    name: Build Docker image
+    needs:
+      - lint-dockerfile
+      - lint-entrypoint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Login to GitHub Container Registry
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | \
+          docker login ghcr.io \
+            --username "${GITHUB_ACTOR}" \
+            --password-stdin
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Pushed as build-<sha>: the release re-tags sha-<sha>, which tag-docker-image only creates after the tests pass.
+      - name: Build and push build-${{ github.sha }}
+        run: |
+          docker buildx build \
+            --platform=linux/amd64,linux/arm64 \
+            --output=type=registry \
+            --no-cache \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            -t "$(echo "ghcr.io/${GITHUB_REPOSITORY}:build-${GITHUB_SHA}" | tr '[:upper:]' '[:lower:]')" \
+            .
+      - name: Show published platforms
+        run: docker buildx imagetools inspect "$(echo "ghcr.io/${GITHUB_REPOSITORY}:build-${GITHUB_SHA}" | tr '[:upper:]' '[:lower:]')"
+  check-image-is-public:
+    name: Check action image is publicly pullable
+    needs:
+      - build-docker-image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Runners pull docker:// action images without credentials, so consumers break if the package isn't public.
+      # This also catches action.yml pointing at a different image than the one CI publishes.
+      - name: Pull the image named in action.yml without credentials
+        run: |
+          image="$(sed -n "s|^  image: 'docker://\(.*\):master'\$|\1|p" action.yml)"
+          if [ "${image}" != "$(echo "ghcr.io/${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" ] ; then
+            echo "::error file=action.yml::action.yml should use 'docker://ghcr.io/${GITHUB_REPOSITORY,,}:master', found '${image}'"
+            exit 1
+          fi
+          DOCKER_CONFIG="$(mktemp -d)" docker pull "${image}:build-${GITHUB_SHA}" || {
+            echo "::error::Anonymous pull of ${image}:build-${GITHUB_SHA} failed. Make the ${GITHUB_REPOSITORY#*/} package public under Package settings at https://github.com/${GITHUB_REPOSITORY_OWNER}?tab=packages"
+            exit 1
+          }
+  test:
+    name: Test (${{ matrix.runner }}, milestone ${{ matrix.number }})
+    needs:
+      - build-docker-image
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - ubuntu-latest
+          - ubuntu-24.04-arm # this is the one that catches the bug
+        number:
+          - "1"
+          - "13"
+          - "1337"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Login to GitHub Container Registry
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | \
+          docker login ghcr.io \
+            --username "${GITHUB_ACTOR}" \
+            --password-stdin
+      - name: Start Mockoon
+        run: docker run -d --name mockoon --net=host -v "$(pwd):/data:ro" mockoon/cli:9.12.0@sha256:7612ba6e56074c5a908629c2771a53595c2e97e827c15a20d5d9f7b47200315c --data /data/mockoon.api.github.com.json --port 3000 --log-transaction
+      - name: Wait for Mockoon
+        run: timeout 30 bash -c 'until curl -s -o /dev/null http://localhost:3000/; do sleep 1; done'
+      - name: Close milestone ${{ matrix.number }}
+        run: docker run --rm -e "GITHUB_API_URL=http://localhost:3000" -e "GITHUB_REPOSITORY=WyriHaximus/github-action-close-milestone" -e "INPUT_NUMBER=${{ matrix.number }}" -e "INPUT_FAILONERROR=true" -e "GITHUB_TOKEN=nope" --net=host "$(echo "ghcr.io/${GITHUB_REPOSITORY}:build-${GITHUB_SHA}" | tr '[:upper:]' '[:lower:]')"
+      - name: Assert the request Mockoon received
+        env:
+          NUMBER: ${{ matrix.number }}
+        run: |
+          docker logs mockoon > mockoon.log 2>&1
+          assert() {
+            if ! grep -qF "${1}" mockoon.log ; then
+              echo "::error::Mockoon log doesn't contain ${1}"
+              cat mockoon.log
+              exit 1
+            fi
+          }
+          assert "\"requestMethod\":\"PATCH\",\"requestPath\":\"/repos/WyriHaximus/github-action-close-milestone/milestones/${NUMBER}\""
+          assert '"body":"{\"state\":\"closed\"}"'
+          assert '{"key":"authorization","value":"Bearer '
+  test-failures:
+    name: Test failure handling (${{ matrix.runner }})
+    needs:
+      - build-docker-image
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Login to GitHub Container Registry
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | \
+          docker login ghcr.io \
+            --username "${GITHUB_ACTOR}" \
+            --password-stdin
+      - name: Start Mockoon
+        run: docker run -d --name mockoon --net=host -v "$(pwd):/data:ro" mockoon/cli:9.12.0@sha256:7612ba6e56074c5a908629c2771a53595c2e97e827c15a20d5d9f7b47200315c --data /data/mockoon.api.github.com.json --port 3000 --log-transaction
+      - name: Wait for Mockoon
+        run: timeout 30 bash -c 'until curl -s -o /dev/null http://localhost:3000/; do sleep 1; done'
+      - name: Fails and passes exactly where it did before, unless failOnError is "true"
+        run: |
+          image="$(echo "ghcr.io/${GITHUB_REPOSITORY}:build-${GITHUB_SHA}" | tr '[:upper:]' '[:lower:]')"
+          repo="WyriHaximus/github-action-close-milestone"
+          action() {
+            docker run --rm -e "GITHUB_API_URL=${API_URL:-http://localhost:3000}" -e "GITHUB_TOKEN=nope" --net=host "$@" "${image}" > action.log 2>&1
+          }
+          must_fail() {
+            if action "$@" ; then
+              echo "::error::Passed but should fail: $*"
+              cat action.log
+              exit 1
+            fi
+          }
+          must_pass() {
+            if ! action "$@" ; then
+              echo "::error::Failed but should pass: $*"
+              cat action.log
+              exit 1
+            fi
+          }
+          # Same as today
+          must_fail -e "GITHUB_REPOSITORY=${repo}" -e "INPUT_NUMBER="
+          must_fail -e "GITHUB_REPOSITORY=${repo}" -e $'INPUT_NUMBER= \n'
+          grep -qF 'Milestone number cannot be empty' action.log || { echo "::error::Whitespace-only number isn't reported as empty"; cat action.log; exit 1; }
+          must_fail -e "GITHUB_REPOSITORY=" -e "INPUT_NUMBER=1"
+          API_URL="http://localhost:1" must_fail -e "GITHUB_REPOSITORY=${repo}" -e "INPUT_NUMBER=1"
+          # Surrounding whitespace, for example from a block scalar or an expression output, is still accepted
+          must_pass -e "GITHUB_REPOSITORY=${repo}" -e $'INPUT_NUMBER=1\n' -e "INPUT_FAILONERROR=true"
+          must_pass -e "GITHUB_REPOSITORY=${repo}" -e "INPUT_NUMBER=1 " -e $'INPUT_FAILONERROR=true\n'
+          # HTTP errors still pass by default, now with a warning
+          must_pass -e "GITHUB_REPOSITORY=WyriHaximus/does-not-exist" -e "INPUT_NUMBER=1"
+          grep -qF 'HTTP 404' action.log || { echo "::error::No warning for the 404"; cat action.log; exit 1; }
+          # failOnError: "true"
+          must_fail -e "GITHUB_REPOSITORY=WyriHaximus/does-not-exist" -e "INPUT_NUMBER=1" -e "INPUT_FAILONERROR=true"
+          must_pass -e "GITHUB_REPOSITORY=${repo}" -e "INPUT_NUMBER=1" -e "INPUT_FAILONERROR=true"
+  tag-docker-image:
+    name: Tag Docker image
+    needs:
+      - check-image-is-public
+      - test
+      - test-failures
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    env:
+      # Pull requests get pr-<number> so a branch can never overwrite master or a release tag.
+      REF: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}
+    steps:
+      - name: Login to GitHub Container Registry
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | \
+          docker login ghcr.io \
+            --username "${GITHUB_ACTOR}" \
+            --password-stdin
+      - name: Tag tested build-${{ github.sha }} as sha-${{ github.sha }} and ${{ env.REF }}
+        run: |
+          image="$(echo "ghcr.io/${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          tags=(-t "${image}:sha-${GITHUB_SHA}")
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] ; then
+            # A re-run of an older run must not move the branch tag back to an older image.
+            head="$(git ls-remote --exit-code "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" "${GITHUB_REF}")"
+            head="${head%%[[:space:]]*}"
+          fi
+          if [ "${GITHUB_EVENT_NAME}" != "push" ] || [ "${head}" = "${GITHUB_SHA}" ] ; then
+            tags+=(-t "${image}:${REF}")
+          else
+            echo "::notice::${GITHUB_SHA} is no longer the head of ${GITHUB_REF_NAME} (${head}), leaving :${REF} alone"
+          fi
+          docker buildx imagetools create "${tags[@]}" "${image}:build-${GITHUB_SHA}"
+          docker buildx imagetools inspect "${image}:sha-${GITHUB_SHA}"
