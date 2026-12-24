@@ -7,6 +7,10 @@ inputs:
   number:
     description: 'The milestone number as seen in the HTML URL'
     required: true
+  failOnError:
+    description: 'Set to "true" to fail the step when the GitHub API returns an error, for example for an unknown milestone, repository or a bad token. By default the step only logs a warning, as before.'
+    required: false
+    default: 'false'
 runs:
   using: 'docker'
-  image: 'Dockerfile'
+  image: 'docker://ghcr.io/wyrihaximus/github-action-close-milestone:master'

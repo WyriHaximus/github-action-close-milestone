@@ -1,0 +1,80 @@
+{
+  "uuid": "480713b8-2652-4a58-b584-9a19fd7b3b36",
+  "lastMigration": 32,
+  "name": "Mockoon.api.github.com",
+  "endpointPrefix": "",
+  "latency": 0,
+  "port": 3000,
+  "hostname": "",
+  "folders": [],
+  "routes": [
+    {
+      "uuid": "d0abc9f2-fa19-4414-86bd-6d3f1ad3cfc7",
+      "type": "http",
+      "documentation": "",
+      "method": "patch",
+      "endpoint": "/repos/WyriHaximus/github-action-close-milestone/milestones/:number",
+      "responses": [
+        {
+          "uuid": "27866930-95b4-43d7-a12f-f627c0ecaa4c",
+          "body": "{\"number\": {{urlParam 'number'}}, \"state\": \"closed\"}",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "",
+          "headers": [],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": null
+    }
+  ],
+  "rootChildren": [
+    {
+      "type": "route",
+      "uuid": "d0abc9f2-fa19-4414-86bd-6d3f1ad3cfc7"
+    }
+  ],
+  "proxyMode": false,
+  "proxyHost": "",
+  "proxyRemovePrefix": false,
+  "tlsOptions": {
+    "enabled": false,
+    "type": "CERT",
+    "pfxPath": "",
+    "certPath": "",
+    "keyPath": "",
+    "caPath": "",
+    "passphrase": ""
+  },
+  "cors": true,
+  "headers": [
+    {
+      "key": "Content-Type",
+      "value": "application/json"
+    }
+  ],
+  "proxyReqHeaders": [
+    {
+      "key": "",
+      "value": ""
+    }
+  ],
+  "proxyResHeaders": [
+    {
+      "key": "",
+      "value": ""
+    }
+  ],
+  "data": [],
+  "callbacks": []
+}
