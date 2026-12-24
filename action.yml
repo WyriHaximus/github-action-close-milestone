@@ -13,4 +13,4 @@ inputs:
     default: 'false'
 runs:
   using: 'docker'
-  image: 'docker://ghcr.io/wyrihaximus/github-action-close-milestone:master'
+  image: 'docker://ghcr.io/wyrihaximus/github-action-close-milestone:v1.0.0'
