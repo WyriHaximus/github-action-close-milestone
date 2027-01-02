@@ -19,7 +19,7 @@ jobs:
   release-management:
     name: Release Management
     secrets: inherit
-    uses: WyriHaximus/github-workflows/.github/workflows/github-action-release-management.yaml@2053134a684b1a1f23b8329fb767e0e1a6e650b2 # v1.1.5
+    uses: WyriHaximus/github-workflows/.github/workflows/github-action-release-management.yaml@778e1499f8cdd6c1f0f5e10f22430e2cd7f4afea # v1.2.1
     with:
       milestone: ${{ github.event.milestone.title }}
       description: ${{ github.event.milestone.description }}
